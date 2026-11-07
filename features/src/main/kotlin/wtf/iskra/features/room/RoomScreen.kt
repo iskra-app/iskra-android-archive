@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Forum
 import android.Manifest
@@ -1327,6 +1329,14 @@ internal fun Bubble(
     // «Компактный вид»: все строкой слева направо, без пузырей и без деления на своё и чужое (`CompactMessageRow`).
     val compact = LocalCompactLayout.current
     val atEnd = own && !compact
+    // Ответы под пузырём: кружки свисают на их место, поэтому место для них — над строкой треда, а не под всем рядом.
+    val thread = message.thread?.takeIf { onOpenThread != null }
+    // Высота идёт за реакциями, а не прыгает: иначе первая и последняя толкали бы всю колонку (`animatesHeight`).
+    val hang by animateDpAsState(
+        if (!compact && message.reactions.isNotEmpty()) Theme.Reaction.overhang else Dp(0f),
+        tween(Theme.Timing.reaction.inWholeMilliseconds.toInt()),
+        label = "hang",
+    )
 
     val wash by animateColorAsState(
         if (highlighted) LocalAccent.current.control.copy(alpha = Theme.Opacity.SELECTED_TAB) else Color.Transparent,
@@ -1336,7 +1346,7 @@ internal fun Bubble(
     Column(Modifier.background(wash)) {
         SwipeToReply(towardStart = atEnd, enabled = message.canReply, onReply = { onReply(message) }) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = Theme.Spacing.close, end = Theme.Spacing.close, top = top),
+                modifier = Modifier.fillMaxWidth().padding(start = Theme.Spacing.close, end = Theme.Spacing.close, top = top, bottom = if (thread == null) hang else Dp(0f)),
                 horizontalArrangement = Arrangement.spacedBy(Theme.Spacing.close, if (atEnd) Alignment.End else Alignment.Start),
                 verticalAlignment = if (compact) Alignment.Top else Alignment.Bottom,
             ) {
@@ -1360,7 +1370,7 @@ internal fun Bubble(
                         Spacer(Modifier.width(Theme.Size.avatarSmall))
                     }
                 }
-                // Имя и реакции начинаются там же, где слова сообщения: пузырь отступает от своего края, картинка и компактная строка — нет.
+                // Имя начинается там же, где слова сообщения: пузырь отступает от своего края, картинка и компактная строка — нет.
                 val textInset = if (compact || message.album != null || message.kind.picture != null) Dp(0f) else Theme.Spacing.roomy
                 Column(
                     modifier = Modifier.weight(1f, fill = compact),
@@ -1382,27 +1392,30 @@ internal fun Bubble(
                     }
                     val anchor = remember { AnchorBox() }
                     val spoken = spokenLabel(message)
-                    Box(
-                        Modifier
-                            .onGloballyPositioned { anchor.rect = it.boundsInWindow() }
+                    Box(Modifier.onGloballyPositioned { anchor.rect = it.boundsInWindow() }) {
+                        Box(
                             // Одним предложением: «Аня: книгу дочитала». Нажимаемое (голос, фото, файл) остаётся доступным по частям,
                             // иначе слепой не доберётся до кнопки «играть»: у него только описание.
-                            .semantics(mergeDescendants = !message.hasPressableContent) { contentDescription = spoken },
-                    ) {
-                        BubbleBody(
-                            message = message,
-                            interactive = true,
-                            revealed = revealed,
-                            noteTaps = noteTaps,
-                            onReveal = { revealed = true },
-                            onNoteTap = { noteTaps++ },
-                            onOpen = onOpen,
-                            onVote = onVote,
-                            onDoubleTap = { if (message.canReact) onReact(quickReaction) },
-                            onLongPress = { menuAnchor = anchor.rect },
-                            onQuote = onQuote,
-                            plain = compact,
-                        )
+                            Modifier.semantics(mergeDescendants = !message.hasPressableContent) { contentDescription = spoken },
+                        ) {
+                            BubbleBody(
+                                message = message,
+                                interactive = true,
+                                revealed = revealed,
+                                noteTaps = noteTaps,
+                                onReveal = { revealed = true },
+                                onNoteTap = { noteTaps++ },
+                                onOpen = onOpen,
+                                onVote = onVote,
+                                onDoubleTap = { if (message.canReact) onReact(quickReaction) },
+                                onLongPress = { menuAnchor = anchor.rect },
+                                onQuote = onQuote,
+                                plain = compact,
+                            )
+                        }
+                        // Рядом с предложением, а не внутри него: сведённый узел проглотил бы кнопки, и слепой единственный не смог бы их нажать.
+                        // Поверх пузыря: нажатие на эмодзи — эмодзи.
+                        if (!compact) BubbleReactions(message, onReact, Modifier.matchParentSize())
                     }
                     menuAnchor?.let { rect ->
                         MessageMenu(
@@ -1426,10 +1439,13 @@ internal fun Bubble(
                                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                         .padding(horizontal = Theme.Spacing.roomy, vertical = Theme.Spacing.close)
                                 } else {
-                                    Modifier
+                                    // Эмодзи поднимаются вместе с сообщением, и меню держится ниже них: место входит в высоту копии.
+                                    Modifier.padding(bottom = if (message.reactions.isNotEmpty()) Theme.Reaction.overhang else Dp(0f))
                                 },
                             ) {
                                 BubbleBody(message, interactive = false, revealed = revealed, noteTaps = 0, plain = compact)
+                                // Чтобы видеть, а не нажимать: нажатие под открытым меню значит закрыть его.
+                                if (!compact) BubbleReactions(message, onReact = null, Modifier.matchParentSize())
                             }
                         }
                     }
@@ -1447,9 +1463,10 @@ internal fun Bubble(
                         )
                     }
                     // Ответы, собранные под ним, — в одно нажатие.
-                    val thread = message.thread
-                    if (thread != null && onOpenThread != null) ThreadLine(thread) { onOpenThread(message) }
-                    if (message.reactions.isNotEmpty()) Reactions(message, onReact, Modifier.padding(horizontal = textInset))
+                    if (thread != null && onOpenThread != null) {
+                        Box(Modifier.padding(top = hang)) { ThreadLine(thread) { onOpenThread(message) } }
+                    }
+                    if (compact && message.reactions.isNotEmpty()) CompactReactions(message, onReact)
                 }
                 if (!atEnd) MessageMarks(message)
             }
@@ -1991,12 +2008,12 @@ private fun MessageMenu(
     )
 }
 
+/** Эмодзи под компактной строкой: пузыря нет, углу неоткуда взяться, поэтому плоские пилюли, а не кружки [BubbleReactions]. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun Reactions(message: Message, onReact: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun CompactReactions(message: Message, onReact: (String) -> Unit) {
     val showReactors = LocalShowReactors.current
     androidx.compose.foundation.layout.FlowRow(
-        modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(Theme.Spacing.tight, if (message.isOwn) Alignment.End else Alignment.Start),
         verticalArrangement = Arrangement.spacedBy(Theme.Spacing.tight),
     ) {

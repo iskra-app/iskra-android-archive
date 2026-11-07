@@ -88,12 +88,6 @@ object Theme {
 
         /** Между мозаикой альбома и подписью под ней. */
         val albumCaptionTop = normal
-
-        /** Насколько реакции заходят обратно на пузырь. */
-        val reactionOverlap = 8.dp
-
-        /** Насколько реакции отступают внутрь от края своего сообщения. */
-        val reactionInset = 12.dp
     }
 
     /**
@@ -127,6 +121,9 @@ object Theme {
 
         /** Один эмодзи появляется в ряду реакций. */
         val reactionPops = Motion.spring(duration = 0.4f, bounce = 0.3f)
+
+        /** Реакцию забрали: быстрее, чем пришла, и без отскока — она уходит. */
+        val reactionLeaves = Motion.easeIn(0.16f)
 
         /** Реакции появляются и исчезают. */
         val reaction = 250.milliseconds
@@ -497,6 +494,45 @@ object Theme {
         val emojiPanel = 268.dp
         val emojiHeader = 28.dp
         val emojiPanelWidth = menuWidth * 1.5f
+    }
+
+    /** Эмодзи на углу пузыря, каждый в своём кружке (`ReactionCluster`). */
+    object Reaction {
+        val circle = 28.dp
+
+        /** Насколько первый отступает от края пузыря. */
+        val edgeInset = 4.dp
+
+        /**
+         * Насколько они свисают под пузырь: строка держит это место свободным. Остаток кружка, 8 dp,
+         * лежит на пузыре: меньше его внутреннего поля, поэтому никогда не на словах.
+         */
+        val overhang = 20.dp
+
+        /** Больше всего эмодзи наклоняется в любую сторону, в градусах. */
+        const val MAX_TILT = 14
+
+        /** С какого масштаба реакция появляется и до какого уходит: почти из ничего. */
+        const val SCALE_FROM = 0.01f
+
+        /**
+         * Насколько этот эмодзи наклонён на этом сообщении. Выглядит случайным и не меняется от
+         * перерисовки к перерисовке, иначе эмодзи дёргался бы на каждой. Числа те же, что на iOS.
+         */
+        fun tilt(seed: String): Float {
+            val steps = MAX_TILT * 2 + 1
+            return ((stableHash(seed) % steps.toULong()).toInt() - MAX_TILT).toFloat()
+        }
+
+        /** FNV-1a по байтам строки: `hashCode` String зависел бы от реализации, а не от договора с iOS. */
+        private fun stableHash(seed: String): ULong {
+            var hash = 0xcbf29ce484222325uL
+            for (byte in seed.encodeToByteArray()) {
+                hash = hash xor byte.toUByte().toULong()
+                hash *= 0x00000100000001b3uL
+            }
+            return hash
+        }
     }
 
     /**
